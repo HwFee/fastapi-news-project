@@ -1,24 +1,21 @@
-from sqlalchemy.ext.asyncio import async_sessionmaker,AsyncSession,create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession, create_async_engine
 
-ASYNC_DATABASE_URL="mysql+aiomysql://root:104521@localhost:3306/news_app?charset=utf8mb4"
-#创建异步连接引擎
-async_engine=create_async_engine(
-    ASYNC_DATABASE_URL,
-    pool_size=10,
-    max_overflow=20
+
+from config.settings import settings
+
+# 创建异步连接引擎
+async_engine = create_async_engine(settings.database_url, pool_size=10, max_overflow=20)
+# 创建异步会话工厂
+AsyncSessionLocal = async_sessionmaker(
+    bind=async_engine, class_=AsyncSession, expire_on_commit=False
 )
-#创建异步会话工厂
-AsyncSessionLocal=async_sessionmaker(
-    bind=async_engine,
-    class_= AsyncSession,
-    expire_on_commit=False
-)
-#依赖项 用于获取数据库会话
-async  def get_db():
-    async with AsyncSessionLocal() as session:
+
+
+# 依赖项 用于获取数据库会话
+async def get_db():
+    async with AsyncSessionLocal() as session:  # 这个位置是维护了一个上下文，最后释放释放绘画的过程是需要 IO 操作的，然后所以这里用了异步
         try:
             yield session
-            await session.commit() #避免yield 出去导致数据库会话不能正产关闭
         except Exception:
-            await  session.rollback()
+            await session.rollback()
             raise

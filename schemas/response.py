@@ -1,4 +1,4 @@
-from typing import Any, Generic, TypeVar
+from typing import Generic, TypeVar
 
 from pydantic import BaseModel
 
@@ -14,5 +14,4 @@ class ApiResponse(BaseModel, Generic[T]):
 class PageData(BaseModel, Generic[T]):
     list: list[T]
     total: int
-    hasMore:bool
-
+    hasMore: bool

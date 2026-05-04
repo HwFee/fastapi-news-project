@@ -52,6 +52,10 @@ import { showToast } from 'vant';
 import * as marked from 'marked';
 import DOMPurify from 'dompurify';
 import { aiChatConfig } from '../config/api';
+import { useUserStore } from '../store/user';
+
+// 用户 store(用于拿登录 token)
+const userStore = useUserStore();
 
 // 聊天消息
 const messages = ref([
@@ -61,9 +65,8 @@ const userInput = ref('');
 const messagesContainer = ref(null);
 const isLoading = ref(false);
 
-// 从配置文件获取API设置
+// 后端 AI 代理接口配置
 const apiEndpoint = ref(aiChatConfig.apiEndpoint);
-const apiKey = ref(aiChatConfig.apiKey);
 const model = ref(aiChatConfig.model);
 
 // 格式化消息内容（支持Markdown）
@@ -76,25 +79,25 @@ const formatMessage = (content) => {
 // 发送消息
 const sendMessage = async () => {
   if (!userInput.value.trim() || isLoading.value) return;
-  
-  // 检查API设置
-  if (!apiKey.value || apiKey.value === 'your-api-key-here') {
-    showToast('API Key未配置，请联系管理员');
+
+  // 检查登录态
+  if (!userStore.token) {
+    showToast('请先登录后再使用 AI 助手');
     return;
   }
-  
+
   // 添加用户消息
   const userMessage = userInput.value.trim();
   messages.value.push({ role: 'user', content: userMessage });
   userInput.value = '';
-  
+
   // 添加AI消息占位
   messages.value.push({ role: 'assistant', content: '' });
-  
+
   // 滚动到底部
   await nextTick();
   scrollToBottom();
-  
+
   // 发送请求
   isLoading.value = true;
   try {
@@ -102,7 +105,7 @@ const sendMessage = async () => {
   } catch (error) {
     console.error('Error fetching AI response:', error);
     // 更新最后一条消息为错误信息
-    messages.value[messages.value.length - 1].content = `发生错误: ${error.message || '请检查网络连接和API设置'}`;
+    messages.value[messages.value.length - 1].content = `发生错误: ${error.message || '请检查网络连接'}`;
   } finally {
     isLoading.value = false;
     await nextTick();
@@ -110,56 +113,56 @@ const sendMessage = async () => {
   }
 };
 
-// 获取AI响应（使用SSE）
+// 获取AI响应（使用 SSE,走后端代理）
 const fetchAIResponse = async (userMessage) => {
   const allMessages = messages.value
     .slice(0, -1) // 排除最后一个空的assistant消息
     .map(msg => ({ role: msg.role, content: msg.content }));
-  
+
   try {
     const response = await fetch(apiEndpoint.value, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey.value}`,
-        'X-DashScope-SSE': 'enable' // 添加阿里云DashScope所需的SSE头
+        'Accept': 'text/event-stream',
+        // 后端用 Authorization 做 token 校验,跟其它接口保持一致
+        'Authorization': userStore.token,
       },
       body: JSON.stringify({
         model: model.value,
         messages: allMessages,
-        stream: true
       })
     });
-    
+
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
-      throw new Error(error.error?.message || `HTTP error! status: ${response.status}`);
+      throw new Error(error.message || `HTTP error! status: ${response.status}`);
     }
-    
-    // 处理SSE流
+
+    // 处理SSE流(后端透明转发阿里云 OpenAI 兼容格式)
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     let aiResponse = '';
-  
+
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    
+
     buffer += decoder.decode(value, { stream: true });
     const lines = buffer.split('\n');
     buffer = lines.pop() || '';
-    
+
     for (const line of lines) {
       if (line.startsWith('data: ')) {
         const data = line.slice(6);
         if (data === '[DONE]') continue;
-        
+
         try {
           const json = JSON.parse(data);
-          // 适配阿里云DashScope的返回格式
-          const content = json.choices?.[0]?.delta?.content || 
-                         json.output?.text || 
+          // 适配阿里云 OpenAI 兼容接口的返回格式
+          const content = json.choices?.[0]?.delta?.content ||
+                         json.output?.text ||
                          json.choices?.[0]?.message?.content || '';
           if (content) {
             aiResponse += content;
@@ -174,10 +177,10 @@ const fetchAIResponse = async (userMessage) => {
       }
     }
   }
-  
+
   // 如果没有收到任何内容
   if (!aiResponse) {
-    messages.value[messages.value.length - 1].content = '抱歉，我无法生成回复。请检查API设置或稍后再试。';
+    messages.value[messages.value.length - 1].content = '抱歉，我无法生成回复。请稍后再试。';
   }
   } catch (error) {
     console.error('Fetch error:', error);
